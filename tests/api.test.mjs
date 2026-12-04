@@ -11,17 +11,33 @@ await ensureInitialData();
 const server = app.listen(0);
 const { port } = server.address();
 const baseUrl = `http://127.0.0.1:${port}`;
+let sessionCookie = "";
 
 async function api(path, options = {}) {
   const res = await fetch(`${baseUrl}${path}`, {
     ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    headers: {
+      "Content-Type": "application/json",
+      ...(sessionCookie ? { Cookie: sessionCookie } : {}),
+      ...(options.headers || {}),
+    },
   });
   const data = await res.json();
-  return { status: res.status, data };
+  return { status: res.status, data, setCookie: res.headers.get("set-cookie") };
 }
 
 try {
+  const auth = await api("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({
+      email: process.env.AUTH_EMAIL,
+      password: process.env.AUTH_PASSWORD,
+    }),
+  });
+  assert.equal(auth.status, 200);
+  assert.ok(auth.setCookie);
+  sessionCookie = auth.setCookie.split(";")[0];
+
   // 1. Health & Bootstrap
   const health = await api("/api/health");
   assert.equal(health.status, 200);

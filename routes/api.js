@@ -5,11 +5,22 @@ import { ORDER_STATUSES, Order } from "../models/Order.js";
 import { Product } from "../models/Product.js";
 import { Setting } from "../models/Setting.js";
 import { StockMovement } from "../models/StockMovement.js";
+import {
+  currentUser,
+  login,
+  logout,
+  requireAuth,
+} from "../middleware/auth.js";
 import { DEFAULT_SETTINGS } from "../seed/initialData.js";
 import { getTodayIST } from "../services/businessEngine.js";
 import { loadAllBusinessData } from "../services/dataLoader.js";
 
 const router = express.Router();
+
+router.post("/auth/login", login);
+router.post("/auth/logout", logout);
+router.get("/auth/me", currentUser);
+router.use(requireAuth);
 
 const asyncHandler = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
