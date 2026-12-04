@@ -4,10 +4,15 @@ import { connectDatabase } from "./config/db.js";
 import { ensureInitialData } from "./seed/initialData.js";
 import mongoose from "mongoose";
 
-const port = process.env.PORT === undefined ? 4000 : Number(process.env.PORT);
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  throw new Error(
-    "PORT must be a valid numeric TCP port; use the port assigned by the hosting platform.",
+const configuredPort = process.env.PORT?.trim();
+const parsedPort = configuredPort ? Number(configuredPort) : 4000;
+const validPort =
+  Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535;
+const port = validPort ? parsedPort : 4000;
+
+if (configuredPort && !validPort) {
+  console.warn(
+    "Ignoring invalid PORT; using 4000. Remove the custom PORT override or set a numeric TCP port.",
   );
 }
 

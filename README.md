@@ -18,8 +18,8 @@ The API listens on `http://localhost:4000` by default. `CLIENT_ORIGIN` is a
 comma-separated allowlist of frontend origins and defaults to
 `http://localhost:3000`.
 
-On Render, leave `PORT` to the platform. Do not set it to a frontend URL; the
-server validates that `PORT` is a numeric TCP port.
+On Render, leave `PORT` to the platform. Do not set it to a frontend URL; an
+invalid custom value is ignored with a warning and the server falls back to 4000.
 
 The API uses an HTTP-only, signed session cookie for login. All business API
 routes require an authenticated session; `/api/health` and `/api/auth/*` remain
