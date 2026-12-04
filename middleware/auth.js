@@ -1,25 +1,17 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { User } from "../models/User.js";
+import { verifyPassword } from "../services/passwords.js";
 
 const COOKIE_NAME = "xico_session";
 const SESSION_SECONDS = 12 * 60 * 60;
 
-function getAuthConfig() {
-  const email = process.env.AUTH_EMAIL?.trim().toLowerCase();
-  const password = process.env.AUTH_PASSWORD;
+function getSessionSecret() {
   const secret = process.env.AUTH_SESSION_SECRET;
-  return email && password && secret && secret.length >= 32
-    ? { email, password, secret }
-    : null;
+  return secret && secret.length >= 32 ? secret : null;
 }
 
-function equalStrings(left, right) {
-  const leftHash = createHash("sha256").update(left).digest();
-  const rightHash = createHash("sha256").update(right).digest();
-  return timingSafeEqual(leftHash, rightHash);
-}
-
-function sign(expiresAt, secret) {
-  return createHmac("sha256", secret).update(String(expiresAt)).digest("hex");
+function sign(payload, secret) {
+  return createHmac("sha256", secret).update(payload).digest("hex");
 }
 
 function cookieValue(request) {
@@ -29,57 +21,79 @@ function cookieValue(request) {
   return match?.[1] || "";
 }
 
-export function isAuthenticated(request) {
-  const config = getAuthConfig();
-  if (!config) return false;
+function getSession(request) {
+  const secret = getSessionSecret();
+  if (!secret) return null;
 
-  const [expiresAtText, signature, extra] = cookieValue(request).split(".");
-  const expiresAt = Number(expiresAtText);
+  const [payload, signature, extra] = cookieValue(request).split(".");
   if (
     extra !== undefined ||
-    !Number.isSafeInteger(expiresAt) ||
-    expiresAt <= Math.floor(Date.now() / 1000) ||
-    !signature ||
-    !/^[\da-f]{64}$/i.test(signature)
+    !payload ||
+    !/^[\da-f]{64}$/i.test(signature || "")
   ) {
-    return false;
+    return null;
   }
 
   const actual = Buffer.from(signature, "hex");
-  const expected = Buffer.from(sign(expiresAt, config.secret), "hex");
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  const expected = Buffer.from(sign(payload, secret), "hex");
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+    return null;
+  }
+
+  let session;
+  try {
+    session = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (
+    typeof session?.userId !== "string" ||
+    typeof session?.email !== "string" ||
+    !Number.isSafeInteger(session?.expiresAt) ||
+    session.expiresAt <= Math.floor(Date.now() / 1000)
+  ) {
+    return null;
+  }
+  return { email: session.email, userId: session.userId };
 }
 
 export function requireAuth(request, response, next) {
-  if (!getAuthConfig()) {
+  if (!getSessionSecret()) {
     return response.status(503).json({ error: "Authentication is not configured." });
   }
-  if (!isAuthenticated(request)) {
+  const session = getSession(request);
+  if (!session) {
     return response.status(401).json({ error: "Authentication required." });
   }
+  request.authUser = session;
   return next();
 }
 
-export function login(request, response) {
-  const config = getAuthConfig();
-  if (!config) {
+export async function login(request, response) {
+  const secret = getSessionSecret();
+  if (!secret) {
     return response.status(503).json({ error: "Authentication is not configured." });
   }
 
   const email = String(request.body?.email || "").trim().toLowerCase();
   const password = String(request.body?.password || "");
-  const emailMatches = equalStrings(email, config.email);
-  const passwordMatches = equalStrings(password, config.password);
-  const valid = emailMatches && passwordMatches;
-  if (!valid) {
+  const user = await User.findOne({ email });
+  if (!user || !(await verifyPassword(password, user))) {
     return response.status(401).json({ error: "Invalid email or password." });
   }
 
   const expiresAt = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
+  const payload = Buffer.from(
+    JSON.stringify({
+      userId: String(user._id),
+      email: user.email,
+      expiresAt,
+    }),
+  ).toString("base64url");
   const secure = process.env.NODE_ENV === "production";
   response.cookie(
     COOKIE_NAME,
-    `${expiresAt}.${sign(expiresAt, config.secret)}`,
+    `${payload}.${sign(payload, secret)}`,
     {
       httpOnly: true,
       sameSite: "lax",
@@ -88,7 +102,7 @@ export function login(request, response) {
       maxAge: SESSION_SECONDS * 1000,
     },
   );
-  return response.json({ user: { email: config.email } });
+  return response.json({ user: { email: user.email } });
 }
 
 export function logout(_request, response) {
@@ -102,7 +116,8 @@ export function logout(_request, response) {
 }
 
 export function currentUser(request, response) {
-  const config = getAuthConfig();
-  const user = config && isAuthenticated(request) ? { email: config.email } : null;
-  return response.json({ user });
+  const session = getSession(request);
+  return response.json({
+    user: session ? { email: session.email } : null,
+  });
 }

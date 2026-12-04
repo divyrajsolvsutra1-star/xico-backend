@@ -1,9 +1,12 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import app from "../app.js";
 import { connectDatabase } from "../config/db.js";
+import { User } from "../models/User.js";
 import { ensureInitialData } from "../seed/initialData.js";
+import { hashPassword } from "../services/passwords.js";
 
 await connectDatabase();
 await ensureInitialData();
@@ -12,6 +15,7 @@ const server = app.listen(0);
 const { port } = server.address();
 const baseUrl = `http://127.0.0.1:${port}`;
 let sessionCookie = "";
+let testUserEmail = "";
 
 async function api(path, options = {}) {
   const res = await fetch(`${baseUrl}${path}`, {
@@ -27,11 +31,18 @@ async function api(path, options = {}) {
 }
 
 try {
+  testUserEmail = `api-test-${randomBytes(8).toString("hex")}@example.com`;
+  const testPassword = randomBytes(24).toString("hex");
+  await User.create({
+    email: testUserEmail,
+    ...(await hashPassword(testPassword)),
+  });
+
   const auth = await api("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({
-      email: process.env.AUTH_EMAIL,
-      password: process.env.AUTH_PASSWORD,
+      email: testUserEmail,
+      password: testPassword,
     }),
   });
   assert.equal(auth.status, 200);
@@ -158,6 +169,9 @@ try {
 
   console.log("ALL XIKO HTTP API CRUD TESTS PASSED!");
 } finally {
-  server.close();
+  if (testUserEmail) await User.deleteOne({ email: testUserEmail });
+  await new Promise((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
   await mongoose.disconnect();
 }
